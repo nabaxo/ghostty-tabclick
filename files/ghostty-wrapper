@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Wrapper: loads ghostty-tabclick (double-click tab bar -> new tab) when Ghostty
+# is started from a shell or script. The systemd/D-Bus instance gets it via
+# ~/.config/systemd/user/app-com.mitchellh.ghostty.service.d/tabclick.conf
+lib="$HOME/.local/lib/ghostty-tabclick.so"
+if [ -f "$lib" ]; then
+  case ":${LD_PRELOAD:-}:" in
+    *ghostty-tabclick*) ;;
+    *) export LD_PRELOAD="$lib${LD_PRELOAD:+:$LD_PRELOAD}" ;;
+  esac
+fi
+exec /usr/bin/ghostty "$@"

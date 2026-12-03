@@ -1,0 +1,172 @@
+// ghostty-tabclick: LD_PRELOAD shim for Ghostty (GTK).
+// - Double-clicking empty space in the tab bar opens a new tab instead of
+//   maximizing the window.
+// - Adds a "+" (new tab) button at the end of the tab bar.
+//
+// How: intercepts gtk_window_present(). When a Ghostty window is presented,
+// finds its AdwTabBar (CSS name "tabbar") and adds a capture-phase click
+// gesture. A double-click that doesn't land on a tab or a button runs
+// Ghostty's own "win.new-tab" action and claims the event, so the
+// GtkWindowHandle underneath never sees it (no maximize).
+//
+// No GTK headers needed: the few functions used are declared below and
+// resolved at runtime from the GTK that Ghostty already has loaded.
+//
+// Build: ./build.sh  Install: ./install.sh  (see README.md)
+
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <stdio.h>
+
+typedef void GtkWidget;
+typedef void GtkGesture;
+typedef int gboolean;
+
+// Enum values from GTK 4 headers
+#define GTK_PHASE_CAPTURE 1
+#define GTK_EVENT_SEQUENCE_CLAIMED 1
+#define GTK_PICK_DEFAULT 0
+
+extern GtkGesture *gtk_gesture_click_new(void);
+extern void gtk_gesture_single_set_button(GtkGesture *, unsigned int);
+extern void gtk_event_controller_set_propagation_phase(void *, int);
+extern void gtk_widget_add_controller(GtkWidget *, void *);
+extern GtkWidget *gtk_event_controller_get_widget(void *);
+extern GtkWidget *gtk_widget_pick(GtkWidget *, double, double, int);
+extern GtkWidget *gtk_widget_get_parent(GtkWidget *);
+extern GtkWidget *gtk_widget_get_first_child(GtkWidget *);
+extern GtkWidget *gtk_widget_get_next_sibling(GtkWidget *);
+extern const char *gtk_widget_get_css_name(GtkWidget *);
+extern gboolean gtk_widget_activate_action(GtkWidget *, const char *, const char *, ...);
+extern gboolean gtk_gesture_set_state(GtkGesture *, int);
+extern unsigned long g_signal_connect_data(void *, const char *, void *, void *, void *, int);
+extern void *g_object_get_data(void *, const char *);
+extern void g_object_set_data(void *, const char *, void *);
+extern GtkWidget *gtk_button_new_from_icon_name(const char *);
+extern void gtk_actionable_set_action_name(GtkWidget *, const char *);
+extern void gtk_widget_set_tooltip_text(GtkWidget *, const char *);
+extern void gtk_widget_add_css_class(GtkWidget *, const char *);
+extern GtkWidget *adw_tab_bar_get_end_action_widget(GtkWidget *);
+extern void adw_tab_bar_set_end_action_widget(GtkWidget *, GtkWidget *);
+extern GtkWidget *gtk_box_new(int, int);
+extern void gtk_box_append(GtkWidget *, GtkWidget *);
+extern void *g_object_ref(void *);
+extern void g_object_unref(void *);
+#define GTK_ORIENTATION_HORIZONTAL 0
+
+static const char *MARK = "ghostty-tabclick";
+static int enabled = 0;
+static int debug = 0; // GHOSTTY_TABCLICK_DEBUG=1 -> log to stderr
+
+static int css_is(GtkWidget *w, const char *name) {
+    const char *css = gtk_widget_get_css_name(w);
+    return css && strcmp(css, name) == 0;
+}
+
+static void on_pressed(GtkGesture *gesture, int n_press, double x, double y, void *data) {
+    (void)data;
+    if (n_press != 2) return;
+
+    GtkWidget *tabbar = gtk_event_controller_get_widget(gesture);
+    GtkWidget *hit = gtk_widget_pick(tabbar, x, y, GTK_PICK_DEFAULT);
+
+    // Leave clicks on tabs and buttons (close, +, etc.) alone.
+    for (GtkWidget *w = hit; w && w != tabbar; w = gtk_widget_get_parent(w)) {
+        if (css_is(w, "tab") || css_is(w, "button")) return;
+    }
+
+    gtk_gesture_set_state(gesture, GTK_EVENT_SEQUENCE_CLAIMED);
+    gboolean ok = gtk_widget_activate_action(tabbar, "win.new-tab", NULL);
+    if (debug) fprintf(stderr, "ghostty-tabclick: double-click -> win.new-tab (%s)\n", ok ? "ok" : "failed");
+}
+
+static void attach(GtkWidget *tabbar) {
+    if (g_object_get_data(tabbar, MARK)) return;
+    g_object_set_data(tabbar, MARK, (void *)1);
+
+    GtkGesture *click = gtk_gesture_click_new();
+    gtk_gesture_single_set_button(click, 1);
+    gtk_event_controller_set_propagation_phase(click, GTK_PHASE_CAPTURE);
+    g_signal_connect_data(click, "pressed", (void *)on_pressed, NULL, NULL, 0);
+    gtk_widget_add_controller(tabbar, click);
+
+    // "+" button at the end of the tab bar. Ghostty already puts its own
+    // (usually hidden) box of controls in that slot, so wrap both in a new
+    // box: [+][ghostty's box]. Style it via the "ghostty-tabclick-new" class.
+    GtkWidget *plus = gtk_button_new_from_icon_name("list-add-symbolic");
+    gtk_widget_add_css_class(plus, "flat");
+    gtk_widget_add_css_class(plus, "ghostty-tabclick-new");
+    gtk_widget_set_tooltip_text(plus, "New Tab");
+    gtk_actionable_set_action_name(plus, "win.new-tab");
+
+    GtkWidget *wrap = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_box_append(wrap, plus);
+
+    GtkWidget *existing = adw_tab_bar_get_end_action_widget(tabbar);
+    if (existing) {
+        g_object_ref(existing);
+        adw_tab_bar_set_end_action_widget(tabbar, NULL);
+        gtk_box_append(wrap, existing);
+        g_object_unref(existing);
+    }
+    adw_tab_bar_set_end_action_widget(tabbar, wrap);
+
+    if (debug) fprintf(stderr, "ghostty-tabclick: attached to tab bar %p\n", tabbar);
+}
+
+static void find_tabbars(GtkWidget *w) {
+    if (css_is(w, "tabbar")) {
+        attach(w);
+        return;
+    }
+    for (GtkWidget *c = gtk_widget_get_first_child(w); c; c = gtk_widget_get_next_sibling(c)) {
+        find_tabbars(c);
+    }
+}
+
+void gtk_window_present(GtkWidget *window) {
+    static void (*real)(GtkWidget *) = NULL;
+    if (!real) real = (void (*)(GtkWidget *))dlsym(RTLD_NEXT, "gtk_window_present");
+
+    if (enabled) find_tabbars(window);
+    real(window);
+}
+
+// Drop ourselves from LD_PRELOAD so shells and programs started inside
+// Ghostty don't inherit this library.
+static void strip_from_ld_preload(void) {
+    const char *cur = getenv("LD_PRELOAD");
+    if (!cur) return;
+
+    char *copy = strdup(cur);
+    char *out = calloc(strlen(cur) + 1, 1);
+    if (!copy || !out) { free(copy); free(out); return; }
+
+    for (char *tok = strtok(copy, ": "); tok; tok = strtok(NULL, ": ")) {
+        if (strstr(tok, "ghostty-tabclick")) continue;
+        if (*out) strcat(out, ":");
+        strcat(out, tok);
+    }
+    if (*out) setenv("LD_PRELOAD", out, 1);
+    else unsetenv("LD_PRELOAD");
+
+    free(copy);
+    free(out);
+}
+
+__attribute__((constructor)) static void init(void) {
+    strip_from_ld_preload();
+
+    // Only act inside Ghostty itself.
+    char exe[4096];
+    ssize_t n = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
+    if (n <= 0) return;
+    exe[n] = '\0';
+    const char *base = strrchr(exe, '/');
+    base = base ? base + 1 : exe;
+    enabled = strcmp(base, "ghostty") == 0;
+    debug = getenv("GHOSTTY_TABCLICK_DEBUG") != NULL;
+}
