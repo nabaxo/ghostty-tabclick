@@ -12,7 +12,10 @@ suggest patching or rebuilding Ghostty.
 - `build.sh`: `gcc -shared` → `build/ghostty-tabclick.so`.
 - `install.sh` / `uninstall.sh`: copy the `.so`, wrapper and systemd drop-in into `~`.
 - `files/ghostty-wrapper`: installed as `~/.local/bin/ghostty`; prepends the shim
-  to `LD_PRELOAD`, then `exec /usr/bin/ghostty`.
+  to `LD_PRELOAD`, then `exec /usr/bin/ghostty`. Only used if `~/.local/bin`
+  precedes `/usr/bin` in `PATH` (not the default on Arch/CachyOS). On KDE
+  Plasma the session `PATH` comes from the login shell, not `environment.d`:
+  fix it in `~/.zshenv`/`~/.profile` (see README "PATH"). `install.sh` warns.
 - `files/tabclick.conf`: systemd drop-in for `app-com.mitchellh.ghostty.service`
   (the D-Bus activated single instance that the `.desktop` file launches).
 

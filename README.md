@@ -63,16 +63,23 @@ wrong.
 
 Fedora puts `~/.local/bin` first by default. Arch-based distros (e.g. CachyOS)
 don't: there the session `PATH` may not contain it at all, and shell configs
-often append it. To fix:
+often append it.
+
+On KDE Plasma, the session takes its `PATH` from your login shell
+(`startplasma` runs it and imports its environment), which overrides
+`~/.config/environment.d`. So set it in a file the login shell reads, then log
+out and back in:
 
 ```
-# desktop session (takes effect after logging out and back in)
-mkdir -p ~/.config/environment.d
-echo 'PATH=$HOME/.local/bin:${PATH}' > ~/.config/environment.d/10-local-bin.conf
+# zsh: ~/.zshenv (read by every zsh, including Plasma's login shell)
+typeset -U path; path=("$HOME/.local/bin" $path)
 
-# zsh (~/.zshrc); for bash: export PATH="$HOME/.local/bin:$PATH"
-typeset -U path; path=(~/.local/bin $path)
+# bash: ~/.profile or ~/.bash_profile
+export PATH="$HOME/.local/bin:$PATH"
 ```
+
+On other desktops, `~/.config/environment.d/*.conf` with
+`PATH=$HOME/.local/bin:${PATH}` may be enough.
 
 To check a running Ghostty: `grep -c tabclick /proc/<pid>/maps` is non-zero
 when the shim is loaded.
