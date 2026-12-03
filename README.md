@@ -53,6 +53,30 @@ systemctl --user restart app-com.mitchellh.ghostty.service   # closes open Ghost
 
 Remove with `./uninstall.sh`.
 
+### PATH
+
+The wrapper only runs if `~/.local/bin` comes before `/usr/bin` in `PATH`,
+both in your shell and in the desktop session (which is what autostarted apps
+and anything else that runs `ghostty` by name get). Otherwise
+`/usr/bin/ghostty` starts without the shim. `install.sh` warns if either is
+wrong.
+
+Fedora puts `~/.local/bin` first by default. Arch-based distros (e.g. CachyOS)
+don't: there the session `PATH` may not contain it at all, and shell configs
+often append it. To fix:
+
+```
+# desktop session (takes effect after logging out and back in)
+mkdir -p ~/.config/environment.d
+echo 'PATH=$HOME/.local/bin:${PATH}' > ~/.config/environment.d/10-local-bin.conf
+
+# zsh (~/.zshrc); for bash: export PATH="$HOME/.local/bin:$PATH"
+typeset -U path; path=(~/.local/bin $path)
+```
+
+To check a running Ghostty: `grep -c tabclick /proc/<pid>/maps` is non-zero
+when the shim is loaded.
+
 ## Updating
 
 - After editing `tabclick.c`: run `./install.sh` again and restart Ghostty.
