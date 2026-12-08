@@ -2,6 +2,8 @@
 // - Double-clicking empty space in the tab bar opens a new tab instead of
 //   maximizing the window.
 // - Adds a "+" (new tab) button at the end of the tab bar.
+// - Mouse wheel over the tab bar switches tabs (GHOSTTY_TABCLICK_SCROLL=0
+//   turns this off).
 //
 // How: intercepts gtk_window_present(). When a Ghostty window is presented,
 // finds its AdwTabBar (CSS name "tabbar") and adds a capture-phase click
@@ -29,6 +31,9 @@ typedef int gboolean;
 #define GTK_PHASE_CAPTURE 1
 #define GTK_EVENT_SEQUENCE_CLAIMED 1
 #define GTK_PICK_DEFAULT 0
+#define GTK_EVENT_CONTROLLER_SCROLL_VERTICAL 1
+#define GTK_EVENT_CONTROLLER_SCROLL_DISCRETE 4
+#define GDK_SCROLL_UNIT_WHEEL 0
 
 extern GtkGesture *gtk_gesture_click_new(void);
 extern void gtk_gesture_single_set_button(GtkGesture *, unsigned int);
@@ -55,11 +60,20 @@ extern GtkWidget *gtk_box_new(int, int);
 extern void gtk_box_append(GtkWidget *, GtkWidget *);
 extern void *g_object_ref(void *);
 extern void g_object_unref(void *);
+extern void *gtk_event_controller_scroll_new(int);
+extern int gtk_event_controller_scroll_get_unit(void *);
+extern void *adw_tab_bar_get_view(GtkWidget *);
+extern gboolean adw_tab_view_select_next_page(void *);
+extern gboolean adw_tab_view_select_previous_page(void *);
+extern int adw_tab_view_get_n_pages(void *);
+extern void *adw_tab_view_get_nth_page(void *, int);
+extern void adw_tab_view_set_selected_page(void *, void *);
 #define GTK_ORIENTATION_HORIZONTAL 0
 
 static const char *MARK = "ghostty-tabclick";
 static int enabled = 0;
 static int debug = 0; // GHOSTTY_TABCLICK_DEBUG=1 -> log to stderr
+static int scroll_tabs = 1; // GHOSTTY_TABCLICK_SCROLL=0 -> off
 
 static int css_is(GtkWidget *w, const char *name) {
     const char *css = gtk_widget_get_css_name(w);
@@ -83,6 +97,28 @@ static void on_pressed(GtkGesture *gesture, int n_press, double x, double y, voi
     if (debug) fprintf(stderr, "ghostty-tabclick: double-click -> win.new-tab (%s)\n", ok ? "ok" : "failed");
 }
 
+// Mouse wheel over the tab bar: down -> next tab, up -> previous tab,
+// wrapping around at either end.
+// Touchpad scrolling (not wheel units) is left to GTK/Ghostty.
+static gboolean on_scroll(void *controller, double dx, double dy, void *data) {
+    (void)dx; (void)data;
+    if (gtk_event_controller_scroll_get_unit(controller) != GDK_SCROLL_UNIT_WHEEL) return 0;
+    if (dy == 0) return 0;
+
+    GtkWidget *tabbar = gtk_event_controller_get_widget(controller);
+    void *view = adw_tab_bar_get_view(tabbar);
+    if (!view) return 0;
+
+    gboolean moved = dy > 0 ? adw_tab_view_select_next_page(view)
+                            : adw_tab_view_select_previous_page(view);
+    if (!moved) {
+        int n = adw_tab_view_get_n_pages(view);
+        if (n > 1) adw_tab_view_set_selected_page(view, adw_tab_view_get_nth_page(view, dy > 0 ? 0 : n - 1));
+    }
+    if (debug) fprintf(stderr, "ghostty-tabclick: wheel %s (%s)\n", dy > 0 ? "next" : "previous", moved ? "moved" : "wrapped");
+    return 1;
+}
+
 static void attach(GtkWidget *tabbar) {
     if (g_object_get_data(tabbar, MARK)) return;
     g_object_set_data(tabbar, MARK, (void *)1);
@@ -92,6 +128,14 @@ static void attach(GtkWidget *tabbar) {
     gtk_event_controller_set_propagation_phase(click, GTK_PHASE_CAPTURE);
     g_signal_connect_data(click, "pressed", (void *)on_pressed, NULL, NULL, 0);
     gtk_widget_add_controller(tabbar, click);
+
+    if (scroll_tabs) {
+        void *scroll = gtk_event_controller_scroll_new(
+            GTK_EVENT_CONTROLLER_SCROLL_VERTICAL | GTK_EVENT_CONTROLLER_SCROLL_DISCRETE);
+        gtk_event_controller_set_propagation_phase(scroll, GTK_PHASE_CAPTURE);
+        g_signal_connect_data(scroll, "scroll", (void *)on_scroll, NULL, NULL, 0);
+        gtk_widget_add_controller(tabbar, scroll);
+    }
 
     // "+" button at the end of the tab bar. Ghostty already puts its own
     // (usually hidden) box of controls in that slot, so wrap both in a new
@@ -169,4 +213,6 @@ __attribute__((constructor)) static void init(void) {
     base = base ? base + 1 : exe;
     enabled = strcmp(base, "ghostty") == 0;
     debug = getenv("GHOSTTY_TABCLICK_DEBUG") != NULL;
+    const char *scroll = getenv("GHOSTTY_TABCLICK_SCROLL");
+    scroll_tabs = !(scroll && strcmp(scroll, "0") == 0);
 }

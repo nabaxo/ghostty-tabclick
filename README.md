@@ -3,14 +3,15 @@
 > [!WARNING]
 > This repo lives on GitHub because that's where people are. Doesn't mean I like it: [fuck apartheid](https://bdsmovement.net/news/sign-pledge-boycott-microsoft%E2%80%99s-xbox). ¯\\\_(ツ)\_/¯
 
-`LD_PRELOAD` shim for [Ghostty](https://ghostty.org)'s GTK build. Adds two things
+`LD_PRELOAD` shim for [Ghostty](https://ghostty.org)'s GTK build. Adds three things
 Ghostty has no setting for:
 
 - Double-clicking empty space in the tab bar opens a new tab (instead of
   maximizing the window).
 - A `+` (new tab) button at the end of the tab bar.
+- Mouse wheel over the tab bar switches tabs.
 
-Both run Ghostty's own `win.new-tab` action. Ghostty itself is not modified or
+The first two run Ghostty's own `win.new-tab` action. Ghostty itself is not modified or
 rebuilt; distro updates keep working as long as Ghostty keeps that action name
 and the libadwaita tab bar.
 
@@ -27,6 +28,9 @@ uninstall the shim and reproduce before reporting anything to Ghostty.
 
 - Double-click empty space in the tab bar (not on a tab) → new tab.
 - Click `+` at the right end of the tab bar → new tab.
+- Mouse wheel over the tab bar: down → next tab, up → previous tab. Wraps
+  around at the first and last tab. Touchpad scrolling is left alone (Ghostty's own
+  `gtk-horizontal-tab-scroll` covers that).
 - Everything else (dragging the window by the tab bar, tab close buttons,
   shortcuts) works as before.
 
@@ -92,6 +96,17 @@ when the shim is loaded.
   changed its window layout; a `(failed)` line means the `win.new-tab`
   action was renamed.
 - If Ghostty misbehaves, `./uninstall.sh` and restart to rule the shim out.
+
+## Settings
+
+Set as environment variables. To set one for the app launcher instance, add
+an `Environment=` line to the systemd drop-in (`tabclick.conf`); for shell
+launches, export it in your shell.
+
+| Variable | Default | Effect |
+|---|---|---|
+| `GHOSTTY_TABCLICK_SCROLL=0` | on | turns off mouse wheel tab switching |
+| `GHOSTTY_TABCLICK_DEBUG=1` | off | logs to stderr (see Debug) |
 
 ## Styling the + button
 

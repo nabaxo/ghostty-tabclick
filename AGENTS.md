@@ -1,8 +1,9 @@
 # ghostty-tabclick
 
 Personal `LD_PRELOAD` shim for Ghostty's GTK build (Fedora package, KDE Plasma
-Wayland). Adds double-click-empty-tab-bar → new tab, and a `+` new-tab button.
-Ghostty has no plugin system and no setting for either; upstream contribution
+Wayland). Adds double-click-empty-tab-bar → new tab, a `+` new-tab button, and mouse
+wheel over the tab bar → switch tabs.
+Ghostty has no plugin system and no setting for any of these; upstream contribution
 was rejected as too much overhead (vouch system, discussion-first). Do not
 suggest patching or rebuilding Ghostty.
 
@@ -33,6 +34,12 @@ suggest patching or rebuilding Ghostty.
   end-action slot (tab overview toggle + main menu). The shim takes it out,
   puts `[+][ghostty box]` in a new `GtkBox`, and sets that as end action.
   Do not replace or drop Ghostty's box; its visibility is bound by Ghostty.
+- Wheel: `GtkEventControllerScroll` (VERTICAL | DISCRETE), capture phase on
+  the tab bar. Only acts when `gtk_event_controller_scroll_get_unit` is
+  WHEEL (touchpad passes through). `adw_tab_bar_get_view` →
+  `adw_tab_view_select_next_page` / `_previous_page`; on FALSE (at an end) wraps via
+  `adw_tab_view_set_selected_page` with the first/last page. Off with
+  `GHOSTTY_TABCLICK_SCROLL=0`.
 - Constructor strips the shim from `LD_PRELOAD` so shells and child processes
   inside Ghostty don't inherit it, and only enables itself when
   `/proc/self/exe` is named `ghostty`.
@@ -58,7 +65,11 @@ GHOSTTY_TABCLICK_DEBUG=1 LD_PRELOAD=$PWD/build/ghostty-tabclick.so \
   /usr/bin/ghostty --gtk-single-instance=false
 ```
 
+- Don't wrap the launch in `timeout`, `env` etc.: that binary loads the shim
+  first, strips it from `LD_PRELOAD`, and Ghostty starts without it. Run
+  Ghostty in the background and `kill` it instead.
 - stderr shows `attached to tab bar` per window.
+- Wheel over tab bar switches tabs, log line `wheel next|previous`.
 - Double-click empty tab-bar space → new tab, no maximize, log line `(ok)`.
 - `+` visible at the right end; check that the tab bar height doesn't grow
   (a `gtk-custom-css` file may style `.ghostty-tabclick-new`).
