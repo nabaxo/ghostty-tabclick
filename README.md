@@ -3,13 +3,15 @@
 > [!WARNING]
 > This repo lives on GitHub because that's where people are. Doesn't mean I like it: [fuck apartheid](https://bdsmovement.net/news/sign-pledge-boycott-microsoft%E2%80%99s-xbox). ¯\\\_(ツ)\_/¯
 
-`LD_PRELOAD` shim for [Ghostty](https://ghostty.org)'s GTK build. Adds three things
+`LD_PRELOAD` shim for [Ghostty](https://ghostty.org)'s GTK build. Adds four things
 Ghostty has no setting for:
 
 - Double-clicking empty space in the tab bar opens a new tab (instead of
   maximizing the window).
 - A `+` (new tab) button at the end of the tab bar.
 - Mouse wheel over the tab bar switches tabs.
+- Closing the selected tab goes back to the tab you used before it, not the
+  neighbouring one.
 
 The first two run Ghostty's own `win.new-tab` action. Ghostty itself is not modified or
 rebuilt; distro updates keep working as long as Ghostty keeps that action name
@@ -31,6 +33,8 @@ uninstall the shim and reproduce before reporting anything to Ghostty.
 - Mouse wheel over the tab bar: down → next tab, up → previous tab. Wraps
   around at the first and last tab. Touchpad scrolling is left alone (Ghostty's own
   `gtk-horizontal-tab-scroll` covers that).
+- Close the selected tab (close button, `ctrl+shift+w`, shell exits) → the
+  previously used tab is selected.
 - Everything else (dragging the window by the tab bar, tab close buttons,
   shortcuts) works as before.
 
@@ -106,6 +110,7 @@ launches, export it in your shell.
 | Variable | Default | Effect |
 |---|---|---|
 | `GHOSTTY_TABCLICK_SCROLL=0` | on | turns off mouse wheel tab switching |
+| `GHOSTTY_TABCLICK_LAST_USED=0` | on | closing a tab selects the neighbour again (libadwaita default) |
 | `GHOSTTY_TABCLICK_DEBUG=1` | off | logs to stderr (see Debug) |
 
 ## Styling the + button

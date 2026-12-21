@@ -4,6 +4,8 @@
 // - Adds a "+" (new tab) button at the end of the tab bar.
 // - Mouse wheel over the tab bar switches tabs (GHOSTTY_TABCLICK_SCROLL=0
 //   turns this off).
+// - Closing the selected tab goes back to the previously used tab
+//   (GHOSTTY_TABCLICK_LAST_USED=0 turns this off).
 //
 // How: intercepts gtk_window_present(). When a Ghostty window is presented,
 // finds its AdwTabBar (CSS name "tabbar") and adds a capture-phase click
@@ -68,12 +70,16 @@ extern gboolean adw_tab_view_select_previous_page(void *);
 extern int adw_tab_view_get_n_pages(void *);
 extern void *adw_tab_view_get_nth_page(void *, int);
 extern void adw_tab_view_set_selected_page(void *, void *);
+extern void *adw_tab_view_get_selected_page(void *);
+extern void g_object_set_data_full(void *, const char *, void *, void (*)(void *));
+extern unsigned int g_idle_add(int (*)(void *), void *);
 #define GTK_ORIENTATION_HORIZONTAL 0
 
 static const char *MARK = "ghostty-tabclick";
 static int enabled = 0;
 static int debug = 0; // GHOSTTY_TABCLICK_DEBUG=1 -> log to stderr
 static int scroll_tabs = 1; // GHOSTTY_TABCLICK_SCROLL=0 -> off
+static int last_used = 1; // GHOSTTY_TABCLICK_LAST_USED=0 -> off
 
 static int css_is(GtkWidget *w, const char *name) {
     const char *css = gtk_widget_get_css_name(w);
@@ -119,6 +125,114 @@ static gboolean on_scroll(void *controller, double dx, double dy, void *data) {
     return 1;
 }
 
+// Closing the selected tab: go back to the previously used tab instead of
+// the neighbour libadwaita picks.
+//
+// libadwaita's detach_page() first selects a neighbour of the closing tab
+// (notify::selected-page), then emits page-detached, all within one event.
+// So: on every selection change, remember the old tab and a snapshot of the
+// history, and forget both once the main loop is idle. If page-detached
+// fires for that old tab before then, the change was libadwaita's automatic
+// pick: restore the history and select the tab used before the closed one.
+#define HISTORY_MAX 64
+typedef struct {
+    void *history[HISTORY_MAX]; // most recently used tab first
+    int n;
+    void *selected;
+    void *pending_old; // tab deselected in the current event, or NULL
+    void *saved[HISTORY_MAX]; // history before that change
+    int saved_n;
+    int idle_queued;
+} TabHistory;
+
+static const char *HISTORY_KEY = "ghostty-tabclick-history";
+
+static void history_remove(void **list, int *n, void *page) {
+    for (int i = 0; i < *n; i++) {
+        if (list[i] != page) continue;
+        memmove(&list[i], &list[i + 1], (size_t)(*n - i - 1) * sizeof(void *));
+        (*n)--;
+        return;
+    }
+}
+
+static void history_push_front(TabHistory *h, void *page) {
+    history_remove(h->history, &h->n, page);
+    if (h->n == HISTORY_MAX) h->n--;
+    memmove(&h->history[1], &h->history[0], (size_t)h->n * sizeof(void *));
+    h->history[0] = page;
+    h->n++;
+}
+
+// Runs once the current event is done. Holds a ref on the view so the
+// TabHistory (owned by the view) is still alive.
+static int on_history_idle(void *view) {
+    TabHistory *h = g_object_get_data(view, HISTORY_KEY);
+    if (h) {
+        h->pending_old = NULL;
+        h->idle_queued = 0;
+    }
+    g_object_unref(view);
+    return 0; // run once
+}
+
+static void on_selected_page(void *view, void *pspec, void *data) {
+    (void)pspec;
+    TabHistory *h = data;
+    void *cur = adw_tab_view_get_selected_page(view);
+    if (cur == h->selected) return;
+
+    if (h->selected) {
+        h->pending_old = h->selected;
+        memcpy(h->saved, h->history, sizeof(h->history));
+        h->saved_n = h->n;
+        if (!h->idle_queued) {
+            h->idle_queued = 1;
+            g_idle_add(on_history_idle, g_object_ref(view));
+        }
+    }
+    h->selected = cur;
+    if (cur) history_push_front(h, cur);
+}
+
+static void on_page_detached(void *view, void *page, int position, void *data) {
+    (void)position;
+    TabHistory *h = data;
+    int auto_picked = page == h->pending_old;
+    h->pending_old = NULL;
+
+    if (!auto_picked) {
+        history_remove(h->history, &h->n, page);
+        return;
+    }
+
+    // Undo libadwaita's pick: history as it was before, minus the closed tab.
+    memcpy(h->history, h->saved, sizeof(h->history));
+    h->n = h->saved_n;
+    history_remove(h->history, &h->n, page);
+    if (h->n == 0) return;
+
+    void *target = h->history[0];
+    if (target != adw_tab_view_get_selected_page(view)) adw_tab_view_set_selected_page(view, target);
+    if (debug) fprintf(stderr, "ghostty-tabclick: closed selected tab -> previously used tab\n");
+}
+
+static void track_history(GtkWidget *tabbar) {
+    void *view = adw_tab_bar_get_view(tabbar);
+    if (!view || g_object_get_data(view, HISTORY_KEY)) return;
+
+    TabHistory *h = calloc(1, sizeof(*h));
+    if (!h) return;
+    g_object_set_data_full(view, HISTORY_KEY, h, free);
+
+    // Seed with the current tab; the rest fill in as tabs get used.
+    h->selected = adw_tab_view_get_selected_page(view);
+    if (h->selected) history_push_front(h, h->selected);
+
+    g_signal_connect_data(view, "notify::selected-page", (void *)on_selected_page, h, NULL, 0);
+    g_signal_connect_data(view, "page-detached", (void *)on_page_detached, h, NULL, 0);
+}
+
 static void attach(GtkWidget *tabbar) {
     if (g_object_get_data(tabbar, MARK)) return;
     g_object_set_data(tabbar, MARK, (void *)1);
@@ -136,6 +250,8 @@ static void attach(GtkWidget *tabbar) {
         g_signal_connect_data(scroll, "scroll", (void *)on_scroll, NULL, NULL, 0);
         gtk_widget_add_controller(tabbar, scroll);
     }
+
+    if (last_used) track_history(tabbar);
 
     // "+" button at the end of the tab bar. Ghostty already puts its own
     // (usually hidden) box of controls in that slot, so wrap both in a new
@@ -215,4 +331,6 @@ __attribute__((constructor)) static void init(void) {
     debug = getenv("GHOSTTY_TABCLICK_DEBUG") != NULL;
     const char *scroll = getenv("GHOSTTY_TABCLICK_SCROLL");
     scroll_tabs = !(scroll && strcmp(scroll, "0") == 0);
+    const char *lu = getenv("GHOSTTY_TABCLICK_LAST_USED");
+    last_used = !(lu && strcmp(lu, "0") == 0);
 }

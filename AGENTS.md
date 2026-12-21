@@ -1,8 +1,9 @@
 # ghostty-tabclick
 
 Personal `LD_PRELOAD` shim for Ghostty's GTK build (Fedora package, KDE Plasma
-Wayland). Adds double-click-empty-tab-bar → new tab, a `+` new-tab button, and mouse
-wheel over the tab bar → switch tabs.
+Wayland). Adds double-click-empty-tab-bar → new tab, a `+` new-tab button, mouse
+wheel over the tab bar → switch tabs, and closing the selected tab → previously
+used tab.
 Ghostty has no plugin system and no setting for any of these; upstream contribution
 was rejected as too much overhead (vouch system, discussion-first). Do not
 suggest patching or rebuilding Ghostty.
@@ -40,6 +41,13 @@ suggest patching or rebuilding Ghostty.
   `adw_tab_view_select_next_page` / `_previous_page`; on FALSE (at an end) wraps via
   `adw_tab_view_set_selected_page` with the first/last page. Off with
   `GHOSTTY_TABCLICK_SCROLL=0`.
+- Last used tab on close: per `AdwTabView`, a most-recently-used list fed by
+  `notify::selected-page`. libadwaita's `detach_page()` selects a neighbour
+  first, then emits `page-detached`, synchronously in one event. So each
+  selection change records the old tab + a history snapshot, cleared by a
+  `g_idle_add` callback (holds a view ref). If `page-detached` fires for that
+  old tab before the idle runs, restore the snapshot minus the closed tab and
+  select its head. Off with `GHOSTTY_TABCLICK_LAST_USED=0`.
 - Constructor strips the shim from `LD_PRELOAD` so shells and child processes
   inside Ghostty don't inherit it, and only enables itself when
   `/proc/self/exe` is named `ghostty`.
@@ -70,6 +78,8 @@ GHOSTTY_TABCLICK_DEBUG=1 LD_PRELOAD=$PWD/build/ghostty-tabclick.so \
   Ghostty in the background and `kill` it instead.
 - stderr shows `attached to tab bar` per window.
 - Wheel over tab bar switches tabs, log line `wheel next|previous`.
+- Tabs A, B, C; use C, then A; close A → C selected (not B), log line
+  `previously used tab`. With B selected, close A via its close button → B stays.
 - Double-click empty tab-bar space → new tab, no maximize, log line `(ok)`.
 - `+` visible at the right end; check that the tab bar height doesn't grow
   (a `gtk-custom-css` file may style `.ghostty-tabclick-new`).
