@@ -44,7 +44,8 @@ separate instances like `ghostty --class=com.example.other`.
 
 ## Install
 
-Needs `gcc`. No GTK headers.
+Needs `gcc`, or another C compiler via `CC` (e.g. `CC=clang ./install.sh`). No
+GTK headers.
 
 ```
 ./install.sh

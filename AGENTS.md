@@ -11,7 +11,7 @@ suggest patching or rebuilding Ghostty.
 ## Files
 
 - `tabclick.c`: the whole shim.
-- `build.sh`: `gcc -shared` → `build/ghostty-tabclick.so`.
+- `build.sh`: `${CC:-gcc} -shared` → `build/ghostty-tabclick.so`.
 - `install.sh` / `uninstall.sh`: copy the `.so`, wrapper and systemd drop-in into `~`.
 - `files/ghostty-wrapper`: installed as `~/.local/bin/ghostty`; prepends the shim
   to `LD_PRELOAD`, then `exec /usr/bin/ghostty`. Only used if `~/.local/bin`
